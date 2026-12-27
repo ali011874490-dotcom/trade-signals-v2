@@ -36,6 +36,7 @@ class TradeSignal {
   final double tp1;
   final double tp2;
   final String strategyAr;
+  final bool isPinned;
 
   const TradeSignal({
     required this.symbol,
@@ -49,21 +50,31 @@ class TradeSignal {
     required this.tp1,
     required this.tp2,
     required this.strategyAr,
+    this.isPinned = false,
   });
 
-  TradeSignal copyWith({double? price, double? changePct}) {
+  TradeSignal copyWith({
+    double? price,
+    double? changePct,
+    double? entry,
+    double? stopLoss,
+    double? tp1,
+    double? tp2,
+    String? side,
+  }) {
     return TradeSignal(
       symbol: symbol,
       market: market,
       marketLabelAr: marketLabelAr,
-      side: side,
+      side: side ?? this.side,
       price: price ?? this.price,
       changePct: changePct ?? this.changePct,
-      entry: entry,
-      stopLoss: stopLoss,
-      tp1: tp1,
-      tp2: tp2,
+      entry: entry ?? this.entry,
+      stopLoss: stopLoss ?? this.stopLoss,
+      tp1: tp1 ?? this.tp1,
+      tp2: tp2 ?? this.tp2,
       strategyAr: strategyAr,
+      isPinned: isPinned,
     );
   }
 }
@@ -76,15 +87,23 @@ class SignalsHomeScreen extends StatefulWidget {
 }
 
 class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
-  static const String proxyBaseUrl = ''; // ضع رابط Worker/Proxy هنا إن وجد
+  // ضع رابط Cloudflare Worker هنا بدون slash في النهاية (مثال: https://my-worker.workers.dev)
+  static const String proxyBaseUrl = '';
 
   bool isArabic = true;
-  bool isProUnlocked = true; // مفتوح بشكل دائم في النسخة الحالية
+  bool isProUnlocked = true;
   bool isLoading = false;
   bool isFallback = true;
   String selectedFilter = 'ALL'; // ALL, BINANCE, GOLD, FOREX
   String searchQuery = '';
   String statusNote = '';
+
+  static const Set<String> _excludedQuoteSuffixes = {
+    'UPUSDT',
+    'DOWNUSDT',
+    'BULLUSDT',
+    'BEARUSDT',
+  };
 
   List<TradeSignal> signals = [
     const TradeSignal(
@@ -99,6 +118,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
       tp1: 51500.0,
       tp2: 53800.0,
       strategyAr: 'إعادة اختبار دعم 1H',
+      isPinned: true,
     ),
     const TradeSignal(
       symbol: 'ETH/USDT',
@@ -112,6 +132,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
       tp1: 1665.0,
       tp2: 1740.0,
       strategyAr: 'تأكيد قاع أعلى 4H',
+      isPinned: true,
     ),
     const TradeSignal(
       symbol: 'XAU/USD',
@@ -125,6 +146,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
       tp1: 3660.0,
       tp2: 3690.0,
       strategyAr: 'تداول نطاقي (Range)',
+      isPinned: true,
     ),
     const TradeSignal(
       symbol: 'EUR/USD',
@@ -138,6 +160,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
       tp1: 1.0650,
       tp2: 1.0580,
       strategyAr: 'بيع مع إعادة اختبار المقاومة',
+      isPinned: true,
     ),
   ];
 
@@ -147,89 +170,218 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
     fetchLiveMarket();
   }
 
+  TradeSignal _buildBinanceSignal({
+    required String rawSymbol,
+    required double price,
+    required double changePct,
+    required double quoteVolume,
+    bool isPinned = false,
+  }) {
+    final base = rawSymbol.substring(0, rawSymbol.length - 4);
+    final isShort = changePct <= -4.0;
+    final side = isShort ? 'SHORT' : 'LONG';
+
+    final entry = price;
+    final stopLoss = isShort ? price * 1.025 : price * 0.975;
+    final tp1 = isShort ? price * 0.97 : price * 1.03;
+    final tp2 = isShort ? price * 0.94 : price * 1.065;
+
+    final volLabel = quoteVolume >= 1e9
+        ? '${(quoteVolume / 1e9).toStringAsFixed(1)}B'
+        : quoteVolume >= 1e6
+            ? '${(quoteVolume / 1e6).toStringAsFixed(0)}M'
+            : '${(quoteVolume / 1e3).toStringAsFixed(0)}K';
+
+    return TradeSignal(
+      symbol: '$base/USDT',
+      market: 'BINANCE',
+      marketLabelAr: 'Binance • سيولة $volLabel',
+      side: side,
+      price: price,
+      changePct: changePct,
+      entry: entry,
+      stopLoss: stopLoss,
+      tp1: tp1,
+      tp2: tp2,
+      strategyAr: isShort ? 'ارتداد هابط بعد هبوط قوي' : 'زخم 24H + إدارة مخاطرة',
+      isPinned: isPinned,
+    );
+  }
+
+  Future<List<TradeSignal>?> _tryBinanceAll(Uri uri) async {
+    final res = await http.get(uri).timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) return null;
+    final decoded = jsonDecode(res.body);
+    if (decoded is! List) return null;
+
+    final Map<String, TradeSignal> binanceMap = {};
+
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final sym = (item['symbol']?.toString() ?? '').toUpperCase();
+      if (!sym.endsWith('USDT') || sym.length <= 4) continue;
+      if (_excludedQuoteSuffixes.any((s) => sym.endsWith(s))) continue;
+
+      final price = double.tryParse(item['lastPrice']?.toString() ?? '') ?? 0;
+      if (price <= 0) continue;
+      final pct = double.tryParse(item['priceChangePercent']?.toString() ?? '') ?? 0;
+      final quoteVol = double.tryParse(item['quoteVolume']?.toString() ?? '') ?? 0;
+
+      binanceMap[sym] = _buildBinanceSignal(
+        rawSymbol: sym,
+        price: price,
+        changePct: pct,
+        quoteVolume: quoteVol,
+        isPinned: sym == 'BTCUSDT' || sym == 'ETHUSDT',
+      );
+    }
+
+    if (binanceMap.isEmpty) return null;
+
+    final nonBinance = signals.where((s) => s.market != 'BINANCE').toList();
+
+    final List<TradeSignal> orderedBinance = [];
+    if (binanceMap.containsKey('BTCUSDT')) {
+      orderedBinance.add(binanceMap.remove('BTCUSDT')!);
+    }
+    if (binanceMap.containsKey('ETHUSDT')) {
+      orderedBinance.add(binanceMap.remove('ETHUSDT')!);
+    }
+
+    final rest = binanceMap.values.toList()
+      ..sort((a, b) => b.price.compareTo(a.price));
+
+    // ترتيب حسب السيولة عبر إعادة القراءة أو الأبجدية للثبات
+    rest.sort((a, b) => a.symbol.compareTo(b.symbol));
+    orderedBinance.addAll(rest);
+
+    final updatedNonBinance = nonBinance.map((s) {
+      if (s.symbol == 'BTC/USDT' && binanceMap.containsKey('BTCUSDT')) {
+        return s.copyWith(price: binanceMap['BTCUSDT']!.price);
+      }
+      return s;
+    }).toList();
+
+    return [...updatedNonBinance, ...orderedBinance];
+  }
+
+  Future<List<TradeSignal>?> _tryCoinGeckoFallback() async {
+    final uri = Uri.parse(
+      'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true',
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 7));
+    if (res.statusCode != 200) return null;
+    final decoded = jsonDecode(res.body);
+    if (decoded is! Map) return null;
+
+    final btcPrice = (decoded['bitcoin']?['usd'] as num?)?.toDouble();
+    final btcPct = (decoded['bitcoin']?['usd_24h_change'] as num?)?.toDouble();
+    final ethPrice = (decoded['ethereum']?['usd'] as num?)?.toDouble();
+    final ethPct = (decoded['ethereum']?['usd_24h_change'] as num?)?.toDouble();
+
+    if (btcPrice == null && ethPrice == null) return null;
+
+    return signals.map((s) {
+      if (s.symbol == 'BTC/USDT' && btcPrice != null) {
+        return s.copyWith(price: btcPrice, changePct: btcPct ?? s.changePct);
+      }
+      if (s.symbol == 'ETH/USDT' && ethPrice != null) {
+        return s.copyWith(price: ethPrice, changePct: ethPct ?? s.changePct);
+      }
+      return s;
+    }).toList();
+  }
+
   Future<void> fetchLiveMarket() async {
     setState(() {
       isLoading = true;
       statusNote = '';
     });
 
-    try {
-      final uri = proxyBaseUrl.isNotEmpty
-          ? Uri.parse('$proxyBaseUrl/api/v3/ticker/24hr')
-          : Uri.parse('https://api.binance.com/api/v3/ticker/24hr');
+    List<TradeSignal>? updated;
+    String sourceName = '';
+    String lastError = '';
 
-      final res = await http.get(uri).timeout(const Duration(seconds: 6));
-      if (res.statusCode != 200) {
-        throw Exception('HTTP ${res.statusCode}');
-      }
+    final providers = <Future<List<TradeSignal>?> Function()>[
+      if (proxyBaseUrl.trim().isNotEmpty)
+        () => _tryBinanceAll(Uri.parse('${proxyBaseUrl.trim()}/api/v3/ticker/24hr')),
+      () => _tryBinanceAll(Uri.parse('https://data-api.binance.vision/api/v3/ticker/24hr')),
+      () => _tryBinanceAll(Uri.parse('https://api.binance.com/api/v3/ticker/24hr')),
+      _tryCoinGeckoFallback,
+    ];
 
-      final decoded = jsonDecode(res.body);
-      if (decoded is! List) {
-        throw Exception('Invalid response format');
-      }
+    final labels = <String>[
+      if (proxyBaseUrl.trim().isNotEmpty) 'Worker Proxy',
+      'Binance Vision (كل العملات)',
+      'Binance API (كل العملات)',
+      'CoinGecko (BTC/ETH فقط)',
+    ];
 
-      final Map<String, Map<String, double>> bySymbol = {};
-      for (final item in decoded) {
-        if (item is Map) {
-          final sym = item['symbol']?.toString() ?? '';
-          if (sym == 'BTCUSDT' || sym == 'ETHUSDT') {
-            bySymbol[sym] = {
-              'price': double.tryParse(item['lastPrice']?.toString() ?? '') ?? 0,
-              'pct': double.tryParse(item['priceChangePercent']?.toString() ?? '') ?? 0,
-            };
-          }
+    for (int i = 0; i < providers.length; i++) {
+      try {
+        final res = await providers[i]();
+        if (res != null && res.isNotEmpty) {
+          updated = res;
+          sourceName = labels[i];
+          break;
         }
+      } catch (e) {
+        lastError = e.toString();
       }
+    }
 
-      if (bySymbol.isEmpty) {
-        throw Exception('No target tickers');
-      }
+    if (!mounted) return;
 
+    if (updated != null) {
+      final binanceCount = updated.where((s) => s.market == 'BINANCE').length;
       setState(() {
-        signals = signals.map((s) {
-          if (s.symbol == 'BTC/USDT' && bySymbol.containsKey('BTCUSDT')) {
-            final d = bySymbol['BTCUSDT']!;
-            return s.copyWith(price: d['price'], changePct: d['pct']);
-          }
-          if (s.symbol == 'ETH/USDT' && bySymbol.containsKey('ETHUSDT')) {
-            final d = bySymbol['ETHUSDT']!;
-            return s.copyWith(price: d['price'], changePct: d['pct']);
-          }
-          return s;
-        }).toList();
+        signals = updated!;
         isFallback = false;
-        statusNote = isArabic ? 'تم تحديث Binance مباشرة' : 'Binance updated';
+        statusNote = isArabic
+            ? 'تم التحديث من $sourceName • أزواج بينانس: $binanceCount'
+            : 'Updated via $sourceName • Binance pairs: $binanceCount';
       });
-    } catch (e) {
+    } else {
       setState(() {
         isFallback = true;
         statusNote = isArabic
-            ? 'تعذر الاتصال المباشر (${e.toString()})'
-            : 'Live fetch failed';
+            ? 'تعذر الاتصال المباشر (${lastError.isEmpty ? 'DNS blocked' : lastError})'
+            : 'Connection failed';
       });
-    } finally {
-      if (mounted) {
-        setState(() => isLoading = false);
-      }
     }
+
+    setState(() => isLoading = false);
   }
 
   List<TradeSignal> get filteredSignals {
-    return signals.where((s) {
+    final q = searchQuery.trim().toLowerCase();
+    final matches = signals.where((s) {
       final matchesFilter = selectedFilter == 'ALL' || s.market == selectedFilter;
-      final q = searchQuery.trim().toLowerCase();
       final matchesQuery = q.isEmpty || s.symbol.toLowerCase().contains(q);
       return matchesFilter && matchesQuery;
     }).toList();
+
+    if (q.isEmpty && selectedFilter == 'BINANCE' && matches.length > 150) {
+      return matches.take(150).toList();
+    }
+    if (q.isEmpty && selectedFilter == 'ALL' && matches.length > 150) {
+      return matches.take(150).toList();
+    }
+    return matches;
   }
 
   String _fmt(double v, {bool isForex = false}) {
-    return isForex ? v.toStringAsFixed(4) : v.toStringAsFixed(2);
+    if (isForex) return v.toStringAsFixed(4);
+    if (v >= 100) return v.toStringAsFixed(2);
+    if (v >= 1) return v.toStringAsFixed(4);
+    return v.toStringAsFixed(6);
   }
 
   @override
   Widget build(BuildContext context) {
     final list = filteredSignals;
+    final binanceTotal = signals.where((s) => s.market == 'BINANCE').length;
+
     return Directionality(
       textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
@@ -287,8 +439,8 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
               onChanged: (v) => setState(() => searchQuery = v),
               decoration: InputDecoration(
                 hintText: isArabic
-                    ? 'ابحث في عملات بينانس (BTC, ETH, XAU...)'
-                    : 'Search pairs (BTC, ETH, XAU...)',
+                    ? 'ابحث في عملات بينانس (BTC, SOL, PEPE...)'
+                    : 'Search Binance pairs (BTC, SOL, PEPE...)',
                 prefixIcon: const Icon(Icons.search),
                 filled: true,
                 fillColor: const Color(0xFF131A22),
@@ -299,14 +451,19 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: [
-                _filterChip('ALL', isArabic ? 'الكل (${signals.length})' : 'All'),
-                _filterChip('BINANCE', 'BINANCE'),
-                _filterChip('GOLD', isArabic ? 'الذهب' : 'GOLD'),
-                _filterChip('FOREX', 'FOREX'),
-              ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _filterChip('ALL', isArabic ? 'الكل (${signals.length})' : 'All'),
+                  const SizedBox(width: 8),
+                  _filterChip('BINANCE', 'BINANCE ($binanceTotal)'),
+                  const SizedBox(width: 8),
+                  _filterChip('GOLD', isArabic ? 'الذهب' : 'GOLD'),
+                  const SizedBox(width: 8),
+                  _filterChip('FOREX', 'FOREX'),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
             ...list.map(_buildSignalCard),
@@ -344,10 +501,14 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  '${s.symbol} • ${s.marketLabelAr}',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                Flexible(
+                  child: Text(
+                    '${s.symbol} • ${s.marketLabelAr}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
