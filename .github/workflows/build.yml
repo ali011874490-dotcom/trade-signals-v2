@@ -1,13 +1,14 @@
 name: Build APK
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
-  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,6 +23,12 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+
+      - name: Ensure Android project files exist
+        run: |
+          if [ ! -d "android/app" ]; then
+            flutter create --platforms=android --org com.ali.tradesignals --project-name trade_signals_v2 .
+          fi
 
       - name: Install dependencies
         run: flutter pub get
