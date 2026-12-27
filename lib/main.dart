@@ -87,7 +87,11 @@ class SignalsHomeScreen extends StatefulWidget {
 }
 
 class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
-  // ضع رابط Cloudflare Worker هنا بدون slash في النهاية (مثال: https://my-worker.workers.dev)
+  // ضع هنا رابط market.json (على GitHub Pages/Raw) أو رابط Cloudflare Worker
+  // مثال: 'https://ali011874490-dotcom.github.io/trade-signal-ai-clean/market.json'
+  static const String marketJsonUrl = '';
+
+  // اختياري: رابط Worker يقبل /api/v3/ticker/24hr
   static const String proxyBaseUrl = '';
 
   bool isArabic = true;
@@ -105,64 +109,74 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
     'BEARUSDT',
   };
 
-  List<TradeSignal> signals = [
-    const TradeSignal(
-      symbol: 'BTC/USDT',
-      market: 'BINANCE',
-      marketLabelAr: 'Binance Spot',
-      side: 'LONG',
-      price: 49785.0,
-      changePct: 1.45,
-      entry: 49500.0,
-      stopLoss: 48200.0,
-      tp1: 51500.0,
-      tp2: 53800.0,
-      strategyAr: 'إعادة اختبار دعم 1H',
-      isPinned: true,
-    ),
-    const TradeSignal(
-      symbol: 'ETH/USDT',
-      market: 'BINANCE',
-      marketLabelAr: 'Binance Spot',
-      side: 'LONG',
-      price: 1593.0,
-      changePct: 0.90,
-      entry: 1575.0,
-      stopLoss: 1510.0,
-      tp1: 1665.0,
-      tp2: 1740.0,
-      strategyAr: 'تأكيد قاع أعلى 4H',
-      isPinned: true,
-    ),
-    const TradeSignal(
-      symbol: 'XAU/USD',
-      market: 'GOLD',
-      marketLabelAr: 'الذهب',
-      side: 'LONG',
-      price: 3637.0,
-      changePct: 0.42,
-      entry: 3605.0,
-      stopLoss: 3580.0,
-      tp1: 3660.0,
-      tp2: 3690.0,
-      strategyAr: 'تداول نطاقي (Range)',
-      isPinned: true,
-    ),
-    const TradeSignal(
-      symbol: 'EUR/USD',
-      market: 'FOREX',
-      marketLabelAr: 'اليورو / دولار',
-      side: 'SHORT',
-      price: 1.0710,
-      changePct: -0.28,
-      entry: 1.0740,
-      stopLoss: 1.0825,
-      tp1: 1.0650,
-      tp2: 1.0580,
-      strategyAr: 'بيع مع إعادة اختبار المقاومة',
-      isPinned: true,
-    ),
-  ];
+  List<TradeSignal> signals = _defaultFallbackSignals();
+
+  static List<TradeSignal> _defaultFallbackSignals() {
+    const seededBinance = [
+      ('BTC/USDT', 'LONG', 49785.0, 1.45, 'إعادة اختبار دعم 1H', true),
+      ('ETH/USDT', 'LONG', 1593.0, 0.90, 'تأكيد قاع أعلى 4H', true),
+      ('BNB/USDT', 'LONG', 540.0, 1.12, 'زخم 24H + إدارة مخاطرة', false),
+      ('SOL/USDT', 'LONG', 148.0, 2.35, 'اختراق نطاق فرعي', false),
+      ('XRP/USDT', 'SHORT', 1.42, -3.10, 'ارتداد هابط قرب مقاومة', false),
+      ('ADA/USDT', 'LONG', 0.62, 0.78, 'تجميع فوق الدعم', false),
+      ('DOGE/USDT', 'LONG', 0.195, 1.85, 'سيولة لحظية', false),
+      ('PEPE/USDT', 'SHORT', 0.0000124, -4.40, 'ارتداد هابط بعد هبوط قوي', false),
+    ];
+
+    final list = <TradeSignal>[
+      const TradeSignal(
+        symbol: 'XAU/USD',
+        market: 'GOLD',
+        marketLabelAr: 'الذهب',
+        side: 'LONG',
+        price: 3637.0,
+        changePct: 0.42,
+        entry: 3605.0,
+        stopLoss: 3580.0,
+        tp1: 3660.0,
+        tp2: 3690.0,
+        strategyAr: 'تداول نطاقي (Range)',
+        isPinned: true,
+      ),
+      const TradeSignal(
+        symbol: 'EUR/USD',
+        market: 'FOREX',
+        marketLabelAr: 'اليورو / دولار',
+        side: 'SHORT',
+        price: 1.0710,
+        changePct: -0.28,
+        entry: 1.0740,
+        stopLoss: 1.0825,
+        tp1: 1.0650,
+        tp2: 1.0580,
+        strategyAr: 'بيع مع إعادة اختبار المقاومة',
+        isPinned: true,
+      ),
+    ];
+
+    for (final item in seededBinance) {
+      final (symbol, side, price, pct, strategy, pinned) = item;
+      final isShort = side == 'SHORT';
+      list.add(
+        TradeSignal(
+          symbol: symbol,
+          market: 'BINANCE',
+          marketLabelAr: 'Binance • احتياطي',
+          side: side,
+          price: price,
+          changePct: pct,
+          entry: price,
+          stopLoss: isShort ? price * 1.025 : price * 0.975,
+          tp1: isShort ? price * 0.97 : price * 1.03,
+          tp2: isShort ? price * 0.94 : price * 1.065,
+          strategyAr: strategy,
+          isPinned: pinned,
+        ),
+      );
+    }
+
+    return list;
+  }
 
   @override
   void initState() {
@@ -181,11 +195,6 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
     final isShort = changePct <= -4.0;
     final side = isShort ? 'SHORT' : 'LONG';
 
-    final entry = price;
-    final stopLoss = isShort ? price * 1.025 : price * 0.975;
-    final tp1 = isShort ? price * 0.97 : price * 1.03;
-    final tp2 = isShort ? price * 0.94 : price * 1.065;
-
     final volLabel = quoteVolume >= 1e9
         ? '${(quoteVolume / 1e9).toStringAsFixed(1)}B'
         : quoteVolume >= 1e6
@@ -199,19 +208,16 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
       side: side,
       price: price,
       changePct: changePct,
-      entry: entry,
-      stopLoss: stopLoss,
-      tp1: tp1,
-      tp2: tp2,
+      entry: price,
+      stopLoss: isShort ? price * 1.025 : price * 0.975,
+      tp1: isShort ? price * 0.97 : price * 1.03,
+      tp2: isShort ? price * 0.94 : price * 1.065,
       strategyAr: isShort ? 'ارتداد هابط بعد هبوط قوي' : 'زخم 24H + إدارة مخاطرة',
       isPinned: isPinned,
     );
   }
 
-  Future<List<TradeSignal>?> _tryBinanceAll(Uri uri) async {
-    final res = await http.get(uri).timeout(const Duration(seconds: 10));
-    if (res.statusCode != 200) return null;
-    final decoded = jsonDecode(res.body);
+  List<TradeSignal>? _parseTickerList(dynamic decoded, List<TradeSignal> current) {
     if (decoded is! List) return null;
 
     final Map<String, TradeSignal> binanceMap = {};
@@ -238,7 +244,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
 
     if (binanceMap.isEmpty) return null;
 
-    final nonBinance = signals.where((s) => s.market != 'BINANCE').toList();
+    final nonBinance = current.where((s) => s.market != 'BINANCE').toList();
 
     final List<TradeSignal> orderedBinance = [];
     if (binanceMap.containsKey('BTCUSDT')) {
@@ -249,20 +255,60 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
     }
 
     final rest = binanceMap.values.toList()
-      ..sort((a, b) => b.price.compareTo(a.price));
-
-    // ترتيب حسب السيولة عبر إعادة القراءة أو الأبجدية للثبات
-    rest.sort((a, b) => a.symbol.compareTo(b.symbol));
+      ..sort((a, b) => a.symbol.compareTo(b.symbol));
     orderedBinance.addAll(rest);
 
-    final updatedNonBinance = nonBinance.map((s) {
-      if (s.symbol == 'BTC/USDT' && binanceMap.containsKey('BTCUSDT')) {
-        return s.copyWith(price: binanceMap['BTCUSDT']!.price);
-      }
-      return s;
-    }).toList();
+    return [...nonBinance, ...orderedBinance];
+  }
 
-    return [...updatedNonBinance, ...orderedBinance];
+  Future<List<TradeSignal>?> _tryMarketJson() async {
+    final cleanUrl = marketJsonUrl.trim();
+    if (cleanUrl.isEmpty) return null;
+    final res = await http.get(Uri.parse(cleanUrl)).timeout(const Duration(seconds: 9));
+    if (res.statusCode != 200) return null;
+
+    final decoded = jsonDecode(res.body);
+    if (decoded is Map && decoded['tickers'] is List) {
+      return _parseTickerList(decoded['tickers'], signals);
+    }
+    if (decoded is Map && decoded['signals'] is List) {
+      final rawList = decoded['signals'] as List;
+      final parsed = <TradeSignal>[];
+      for (final item in rawList) {
+        if (item is! Map) continue;
+        final sym = (item['symbol']?.toString() ?? '').trim();
+        if (sym.isEmpty) continue;
+        final market = (item['market']?.toString() ?? 'BINANCE').toUpperCase();
+        final price = (item['price'] as num?)?.toDouble() ?? 0;
+        if (price <= 0) continue;
+        final pct = (item['changePct'] as num?)?.toDouble() ?? 0;
+        final side = (item['side']?.toString() ?? 'LONG').toUpperCase();
+        parsed.add(
+          TradeSignal(
+            symbol: sym,
+            market: market,
+            marketLabelAr: item['marketLabelAr']?.toString() ?? market,
+            side: side,
+            price: price,
+            changePct: pct,
+            entry: (item['entry'] as num?)?.toDouble() ?? price,
+            stopLoss: (item['stopLoss'] as num?)?.toDouble() ?? price * 0.975,
+            tp1: (item['tp1'] as num?)?.toDouble() ?? price * 1.03,
+            tp2: (item['tp2'] as num?)?.toDouble() ?? price * 1.065,
+            strategyAr: item['strategyAr']?.toString() ?? 'إشارة محدّثة',
+            isPinned: item['isPinned'] == true,
+          ),
+        );
+      }
+      return parsed.isEmpty ? null : parsed;
+    }
+    return _parseTickerList(decoded, signals);
+  }
+
+  Future<List<TradeSignal>?> _tryBinanceAll(Uri uri) async {
+    final res = await http.get(uri).timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) return null;
+    return _parseTickerList(jsonDecode(res.body), signals);
   }
 
   Future<List<TradeSignal>?> _tryCoinGeckoFallback() async {
@@ -303,6 +349,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
     String lastError = '';
 
     final providers = <Future<List<TradeSignal>?> Function()>[
+      if (marketJsonUrl.trim().isNotEmpty) _tryMarketJson,
       if (proxyBaseUrl.trim().isNotEmpty)
         () => _tryBinanceAll(Uri.parse('${proxyBaseUrl.trim()}/api/v3/ticker/24hr')),
       () => _tryBinanceAll(Uri.parse('https://data-api.binance.vision/api/v3/ticker/24hr')),
@@ -311,10 +358,11 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
     ];
 
     final labels = <String>[
+      if (marketJsonUrl.trim().isNotEmpty) 'market.json',
       if (proxyBaseUrl.trim().isNotEmpty) 'Worker Proxy',
-      'Binance Vision (كل العملات)',
-      'Binance API (كل العملات)',
-      'CoinGecko (BTC/ETH فقط)',
+      'Binance Vision',
+      'Binance API',
+      'CoinGecko',
     ];
 
     for (int i = 0; i < providers.length; i++) {
@@ -336,7 +384,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
       final binanceCount = updated.where((s) => s.market == 'BINANCE').length;
       setState(() {
         signals = updated!;
-        isFallback = false;
+        isFallback = sourceName == 'CoinGecko';
         statusNote = isArabic
             ? 'تم التحديث من $sourceName • أزواج بينانس: $binanceCount'
             : 'Updated via $sourceName • Binance pairs: $binanceCount';
@@ -361,10 +409,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
       return matchesFilter && matchesQuery;
     }).toList();
 
-    if (q.isEmpty && selectedFilter == 'BINANCE' && matches.length > 150) {
-      return matches.take(150).toList();
-    }
-    if (q.isEmpty && selectedFilter == 'ALL' && matches.length > 150) {
+    if (q.isEmpty && matches.length > 150) {
       return matches.take(150).toList();
     }
     return matches;
@@ -453,6 +498,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
             const SizedBox(height: 10),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 2),
               child: Row(
                 children: [
                   _filterChip('ALL', isArabic ? 'الكل (${signals.length})' : 'All'),
@@ -462,6 +508,7 @@ class _SignalsHomeScreenState extends State<SignalsHomeScreen> {
                   _filterChip('GOLD', isArabic ? 'الذهب' : 'GOLD'),
                   const SizedBox(width: 8),
                   _filterChip('FOREX', 'FOREX'),
+                  const SizedBox(width: 12),
                 ],
               ),
             ),
