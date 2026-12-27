@@ -37,7 +37,7 @@ class TradeSignalsApp extends StatelessWidget {
 class SignalItem {
   final String symbol;
   final String name;
-  final String market; // CRYPTO, GOLD, FOREX
+  final String market;
   final String action;
   final double price;
   final double entry;
@@ -57,6 +57,20 @@ class SignalItem {
     required this.target1,
     required this.change24h,
     this.isPro = false,
+  });
+}
+
+class _TickerRow {
+  final String base;
+  final double price;
+  final double volume;
+  final double change;
+
+  _TickerRow({
+    required this.base,
+    required this.price,
+    required this.volume,
+    required this.change,
   });
 }
 
@@ -142,9 +156,8 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
     required double change24h,
   }) {
     final isLong = change24h >= 0;
-    final symbol = '$base/USDT';
     return SignalItem(
-      symbol: symbol,
+      symbol: '$base/USDT',
       name: 'Binance',
       market: 'CRYPTO',
       action: isLong
@@ -168,7 +181,7 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
     final decoded = jsonDecode(res.body);
     if (decoded is! List) return null;
 
-    final List> usdtTickers = [];
+    final usdtTickers = <_TickerRow>[];
     for (final row in decoded) {
       if (row is! Map) continue;
       final sym = (row['symbol'] ?? '').toString();
@@ -180,33 +193,34 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
         continue;
       }
       final lastPrice = double.tryParse((row['lastPrice'] ?? '').toString());
-      final quoteVol = double.tryParse((row['quoteVolume'] ?? '').toString()) ?? 0;
+      final quoteVol =
+          double.tryParse((row['quoteVolume'] ?? '').toString()) ?? 0;
       final changePct =
           double.tryParse((row['priceChangePercent'] ?? '').toString()) ?? 0;
       if (lastPrice == null || lastPrice <= 0) continue;
 
-      usdtTickers.add({
-        'base': sym.substring(0, sym.length - 4),
-        'price': lastPrice,
-        'volume': quoteVol,
-        'change': changePct,
-      });
+      usdtTickers.add(
+        _TickerRow(
+          base: sym.substring(0, sym.length - 4),
+          price: lastPrice,
+          volume: quoteVol,
+          change: changePct,
+        ),
+      );
     }
 
     if (usdtTickers.isEmpty) return null;
 
-    usdtTickers.sort(
-      (a, b) => (b['volume'] as double).compareTo(a['volume'] as double),
-    );
+    usdtTickers.sort((a, b) => b.volume.compareTo(a.volume));
     _binanceTotalCount = usdtTickers.length;
 
-    final topSlice = usdtTickers.take(120);
-    final cryptoSignals = topSlice
+    final cryptoSignals = usdtTickers
+        .take(120)
         .map(
           (t) => _buildCryptoSignal(
-            base: t['base'] as String,
-            price: t['price'] as double,
-            change24h: t['change'] as double,
+            base: t.base,
+            price: t.price,
+            change24h: t.change,
           ),
         )
         .toList();
@@ -236,7 +250,7 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
       'dogecoin': 'DOGE',
     };
 
-    final List<SignalItem> items = [];
+    final items = <SignalItem>[];
     mapIds.forEach((id, base) {
       final entry = decoded[id];
       if (entry is Map) {
