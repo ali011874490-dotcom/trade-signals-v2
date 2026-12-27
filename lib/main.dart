@@ -3,10 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-const List<String> kPriceSources = [
-  'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,gold&vs_currencies=usd&include_24hr_change=true',
-  'https://api.coinbase.com/v2/prices/BTC-USD/spot',
-];
+const String kBinance24hrUrl = 'https://api.binance.com/api/v3/ticker/24hr';
+const String kCoinGeckoUrl =
+    'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,binancecoin,ripple,cardano,dogecoin&vs_currencies=usd&include_24hr_change=true';
 
 void main() {
   runApp(const TradeSignalsApp());
@@ -75,46 +74,61 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
   String _selectedMarket = 'ALL';
   String _searchQuery = '';
   String _status = 'جاهز للتحديث';
+  int _binanceTotalCount = 0;
   DateTime? _lastUpdated;
 
-  List<SignalItem> _signals = [
-    SignalItem(
-      symbol: 'BTC/USDT',
-      name: 'بيتكوين',
-      market: 'CRYPTO',
-      action: 'شراء (LONG)',
-      price: 94250.0,
-      entry: 94000.0,
-      stopLoss: 92500.0,
-      target1: 96800.0,
-      change24h: 2.1,
-      isPro: false,
-    ),
-    SignalItem(
-      symbol: 'XAU/USD',
-      name: 'الذهب',
-      market: 'GOLD',
-      action: 'شراء (LONG)',
-      price: 2635.5,
-      entry: 2630.0,
-      stopLoss: 2612.0,
-      target1: 2665.0,
-      change24h: 0.65,
-      isPro: true,
-    ),
-    SignalItem(
-      symbol: 'EUR/USD',
-      name: 'اليورو / دولار',
-      market: 'FOREX',
-      action: 'بيع (SHORT)',
-      price: 1.0420,
-      entry: 1.0440,
-      stopLoss: 1.0490,
-      target1: 1.0360,
-      change24h: -0.32,
-      isPro: true,
-    ),
-  ];
+  List<SignalItem> _signals = _fallbackSignals();
+
+  static List<SignalItem> _fallbackSignals() => [
+        SignalItem(
+          symbol: 'BTC/USDT',
+          name: 'Binance Spot',
+          market: 'CRYPTO',
+          action: 'شراء (LONG)',
+          price: 94250.0,
+          entry: 94000.0,
+          stopLoss: 92500.0,
+          target1: 96800.0,
+          change24h: 2.1,
+          isPro: false,
+        ),
+        SignalItem(
+          symbol: 'ETH/USDT',
+          name: 'Binance Spot',
+          market: 'CRYPTO',
+          action: 'شراء (LONG)',
+          price: 3320.0,
+          entry: 3300.0,
+          stopLoss: 3230.0,
+          target1: 3450.0,
+          change24h: 1.4,
+          isPro: true,
+        ),
+        SignalItem(
+          symbol: 'XAU/USD',
+          name: 'الذهب',
+          market: 'GOLD',
+          action: 'شراء (LONG)',
+          price: 2635.5,
+          entry: 2630.0,
+          stopLoss: 2612.0,
+          target1: 2665.0,
+          change24h: 0.65,
+          isPro: true,
+        ),
+        SignalItem(
+          symbol: 'EUR/USD',
+          name: 'اليورو / دولار',
+          market: 'FOREX',
+          action: 'بيع (SHORT)',
+          price: 1.0420,
+          entry: 1.0440,
+          stopLoss: 1.0490,
+          target1: 1.0360,
+          change24h: -0.32,
+          isPro: true,
+        ),
+      ];
 
   @override
   void initState() {
@@ -122,66 +136,170 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
     _refreshPrices();
   }
 
+  SignalItem _buildCryptoSignal({
+    required String base,
+    required double price,
+    required double change24h,
+  }) {
+    final isLong = change24h >= 0;
+    final symbol = '$base/USDT';
+    return SignalItem(
+      symbol: symbol,
+      name: 'Binance',
+      market: 'CRYPTO',
+      action: isLong
+          ? (_isArabic ? 'شراء (LONG)' : 'LONG')
+          : (_isArabic ? 'بيع (SHORT)' : 'SHORT'),
+      price: price,
+      entry: price,
+      stopLoss: isLong ? price * 0.98 : price * 1.02,
+      target1: isLong ? price * 1.03 : price * 0.97,
+      change24h: change24h,
+      isPro: base != 'BTC',
+    );
+  }
+
+  Future<List<SignalItem>?> _fetchBinanceAllUsdt() async {
+    final res = await http
+        .get(Uri.parse(kBinance24hrUrl))
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode != 200) return null;
+
+    final decoded = jsonDecode(res.body);
+    if (decoded is! List) return null;
+
+    final List> usdtTickers = [];
+    for (final row in decoded) {
+      if (row is! Map) continue;
+      final sym = (row['symbol'] ?? '').toString();
+      if (!sym.endsWith('USDT')) continue;
+      if (sym.endsWith('UPUSDT') ||
+          sym.endsWith('DOWNUSDT') ||
+          sym.endsWith('BULLUSDT') ||
+          sym.endsWith('BEARUSDT')) {
+        continue;
+      }
+      final lastPrice = double.tryParse((row['lastPrice'] ?? '').toString());
+      final quoteVol = double.tryParse((row['quoteVolume'] ?? '').toString()) ?? 0;
+      final changePct =
+          double.tryParse((row['priceChangePercent'] ?? '').toString()) ?? 0;
+      if (lastPrice == null || lastPrice <= 0) continue;
+
+      usdtTickers.add({
+        'base': sym.substring(0, sym.length - 4),
+        'price': lastPrice,
+        'volume': quoteVol,
+        'change': changePct,
+      });
+    }
+
+    if (usdtTickers.isEmpty) return null;
+
+    usdtTickers.sort(
+      (a, b) => (b['volume'] as double).compareTo(a['volume'] as double),
+    );
+    _binanceTotalCount = usdtTickers.length;
+
+    final topSlice = usdtTickers.take(120);
+    final cryptoSignals = topSlice
+        .map(
+          (t) => _buildCryptoSignal(
+            base: t['base'] as String,
+            price: t['price'] as double,
+            change24h: t['change'] as double,
+          ),
+        )
+        .toList();
+
+    final nonCrypto = _fallbackSignals()
+        .where((s) => s.market == 'GOLD' || s.market == 'FOREX')
+        .toList();
+
+    return [...cryptoSignals, ...nonCrypto];
+  }
+
+  Future<List<SignalItem>?> _fetchCoinGeckoFallback() async {
+    final res = await http
+        .get(Uri.parse(kCoinGeckoUrl))
+        .timeout(const Duration(seconds: 7));
+    if (res.statusCode != 200) return null;
+    final decoded = jsonDecode(res.body);
+    if (decoded is! Map) return null;
+
+    const mapIds = {
+      'bitcoin': 'BTC',
+      'ethereum': 'ETH',
+      'solana': 'SOL',
+      'binancecoin': 'BNB',
+      'ripple': 'XRP',
+      'cardano': 'ADA',
+      'dogecoin': 'DOGE',
+    };
+
+    final List<SignalItem> items = [];
+    mapIds.forEach((id, base) {
+      final entry = decoded[id];
+      if (entry is Map) {
+        final price = (entry['usd'] as num?)?.toDouble();
+        final change = (entry['usd_24h_change'] as num?)?.toDouble() ?? 0;
+        if (price != null && price > 0) {
+          items.add(
+            _buildCryptoSignal(base: base, price: price, change24h: change),
+          );
+        }
+      }
+    });
+
+    if (items.isEmpty) return null;
+    final nonCrypto = _fallbackSignals()
+        .where((s) => s.market == 'GOLD' || s.market == 'FOREX')
+        .toList();
+    return [...items, ...nonCrypto];
+  }
+
   Future<void> _refreshPrices() async {
     setState(() {
       _isLoading = true;
-      _status = _isArabic ? 'جاري جلب الأسعار...' : 'Fetching prices...';
+      _status = _isArabic
+          ? 'جاري جلب عملات بينانس...'
+          : 'Fetching Binance pairs...';
     });
 
-    double? btcPrice;
-    double btcChange = 2.1;
+    List<SignalItem>? loaded;
+    String nextStatus;
 
     try {
-      final uri = Uri.parse(kPriceSources[0]);
-      final res = await http.get(uri).timeout(const Duration(seconds: 6));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (data is Map && data['bitcoin'] is Map) {
-          btcPrice = (data['bitcoin']['usd'] as num?)?.toDouble();
-          btcChange =
-              (data['bitcoin']['usd_24h_change'] as num?)?.toDouble() ?? btcChange;
-        }
-      }
+      loaded = await _fetchBinanceAllUsdt();
     } catch (_) {
-      try {
-        final uri = Uri.parse(kPriceSources[1]);
-        final res = await http.get(uri).timeout(const Duration(seconds: 5));
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          if (data is Map && data['data'] is Map) {
-            btcPrice = double.tryParse(data['data']['amount'].toString());
-          }
-        }
-      } catch (_) {}
+      loaded = null;
     }
 
-    if (!mounted) return;
-
-    setState(() {
-      if (btcPrice != null) {
-        final isLong = btcChange >= 0;
-        _signals[0] = SignalItem(
-          symbol: 'BTC/USDT',
-          name: _isArabic ? 'بيتكوين' : 'Bitcoin',
-          market: 'CRYPTO',
-          action: isLong
-              ? (_isArabic ? 'شراء (LONG)' : 'LONG')
-              : (_isArabic ? 'بيع (SHORT)' : 'SHORT'),
-          price: btcPrice,
-          entry: btcPrice,
-          stopLoss: isLong ? btcPrice * 0.98 : btcPrice * 1.02,
-          target1: isLong ? btcPrice * 1.03 : btcPrice * 0.97,
-          change24h: btcChange,
-          isPro: false,
-        );
-        _status = _isArabic
-            ? 'تم التحديث من السوق المباشر'
-            : 'Updated from live market';
+    if (loaded != null && loaded.isNotEmpty) {
+      nextStatus = _isArabic
+          ? 'بينانس مباشر: $_binanceTotalCount زوج USDT (أعلى 120)'
+          : 'Binance live: $_binanceTotalCount USDT pairs (top 120)';
+    } else {
+      try {
+        loaded = await _fetchCoinGeckoFallback();
+      } catch (_) {
+        loaded = null;
+      }
+      if (loaded != null && loaded.isNotEmpty) {
+        nextStatus = _isArabic
+            ? 'تعذر بينانس — تم التبديل إلى CoinGecko'
+            : 'Binance blocked — using CoinGecko';
       } else {
-        _status = _isArabic
+        loaded = _fallbackSignals();
+        nextStatus = _isArabic
             ? 'وضع البيانات الاحتياطية (تأكد من الاتصال)'
             : 'Fallback data mode (check connection)';
       }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _signals = loaded!;
+      _status = nextStatus;
       _lastUpdated = DateTime.now();
       _isLoading = false;
     });
@@ -199,8 +317,8 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
           children: [
             Text(
               _isArabic
-                  ? 'أدخل رمز التفعيل التجريبي (PRO2026) لفتح جميع إشارات الذهب والفوركس.'
-                  : 'Enter demo code (PRO2026) to unlock Gold & Forex signals.',
+                  ? 'أدخل رمز التفعيل التجريبي (PRO2026) لفتح جميع العملات والذهب والفوركس.'
+                  : 'Enter demo code (PRO2026) to unlock all pairs.',
               style: const TextStyle(fontSize: 13, color: Colors.white70),
             ),
             const SizedBox(height: 12),
@@ -253,6 +371,13 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
           s.name.toLowerCase().contains(q);
       return matchesMarket && matchesQuery;
     }).toList();
+  }
+
+  int _decimalsFor(String symbol, double price) {
+    if (symbol.contains('EUR')) return 4;
+    if (price < 0.01) return 6;
+    if (price < 1) return 4;
+    return 2;
   }
 
   @override
@@ -321,8 +446,8 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
                 onChanged: (v) => setState(() => _searchQuery = v),
                 decoration: InputDecoration(
                   hintText: _isArabic
-                      ? 'ابحث عن زوج (BTC, XAU, EUR)...'
-                      : 'Search pair (BTC, XAU, EUR)...',
+                      ? 'ابحث في عملات بينانس (BTC, SOL, PEPE)...'
+                      : 'Search Binance pairs (BTC, SOL, PEPE)...',
                   prefixIcon: const Icon(Icons.search),
                   isDense: true,
                   filled: true,
@@ -339,9 +464,9 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Row(
                 children: [
-                  _marketChip('ALL', _isArabic ? 'الكل' : 'ALL'),
+                  _marketChip('ALL', _isArabic ? 'الكل (${items.length})' : 'ALL'),
                   const SizedBox(width: 8),
-                  _marketChip('CRYPTO', 'CRYPTO'),
+                  _marketChip('CRYPTO', 'BINANCE'),
                   const SizedBox(width: 8),
                   _marketChip('GOLD', _isArabic ? 'الذهب' : 'GOLD'),
                   const SizedBox(width: 8),
@@ -361,7 +486,7 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
                     final isBuy =
                         s.action.contains('شراء') || s.action.contains('LONG');
                     final color = isBuy ? Colors.greenAccent : Colors.redAccent;
-                    final decimals = s.symbol.contains('EUR') ? 4 : 2;
+                    final decimals = _decimalsFor(s.symbol, s.price);
 
                     return Card(
                       color: const Color(0xFF161B22),
@@ -405,12 +530,26 @@ class _SignalsHomePageState extends State<SignalsHomePage> {
                               ],
                             ),
                             const SizedBox(height: 10),
-                            Text(
-                              '${_isArabic ? 'السعر الحالي' : 'Current'}: ${s.price.toStringAsFixed(decimals)}',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                color: Colors.white70,
-                              ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  '${_isArabic ? 'السعر الحالي' : 'Current'}: ${s.price.toStringAsFixed(decimals)}',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                                Text(
+                                  '${s.change24h >= 0 ? '+' : ''}${s.change24h.toStringAsFixed(2)}%',
+                                  style: TextStyle(
+                                    color: s.change24h >= 0
+                                        ? Colors.greenAccent
+                                        : Colors.redAccent,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
                             ),
                             const Divider(height: 20, color: Colors.white12),
                             if (locked)
